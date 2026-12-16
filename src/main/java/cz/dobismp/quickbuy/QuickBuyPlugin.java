@@ -34,9 +34,11 @@ public class QuickBuyPlugin extends JavaPlugin implements CommandExecutor, Liste
     private Economy econ = null;
     private File pricesFile;
     private FileConfiguration pricesConfig;
+    private File playersFile;
+    private FileConfiguration playersConfig;
 
     private final Map<Material, Double> itemPrices = new EnumMap<>(Material.class);
-    private final List<Material> shopItems = new ArrayList<>();
+    private final List<Material> catalogItems = new ArrayList<>();
     private final Map<UUID, ShopSession> sessions = new HashMap<>();
     private final DecimalFormat moneyFormat = new DecimalFormat("#,###");
 
@@ -52,11 +54,17 @@ public class QuickBuyPlugin extends JavaPlugin implements CommandExecutor, Liste
             "FIREWORK_ROCKET", "FIREWORK_STAR", "SUSPICIOUS_STEW", "OMINOUS_BOTTLE"
     );
 
+    private enum ChatMode {
+        NONE, BUY_AMOUNT, SEARCH_QUERY
+    }
+
     private static class ShopSession {
-        int page = 0;
+        int catalogPage = 0;
+        int targetSlot = -1;
+        String searchQuery = "";
         boolean deleteMode = false;
-        Material awaitingChatAmount = null;
-        Material enchantingItem = null;
+        ChatMode chatMode = ChatMode.NONE;
+        Material pendingMaterial = null;
         final Map<Enchantment, Integer> selectedEnchants = new LinkedHashMap<>();
     }
 
@@ -67,10 +75,10 @@ public class QuickBuyPlugin extends JavaPlugin implements CommandExecutor, Liste
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
-        setupPrices();
+        setupFiles();
         getCommand("shop").setExecutor(this);
         Bukkit.getPluginManager().registerEvents(this, this);
-        getLogger().info("DobiQuickBuy enabled with " + shopItems.size() + " items!");
+        getLogger().info("DobiQuickBuy enabled with " + catalogItems.size() + " items!");
     }
 
     private boolean setupEconomy() {
@@ -81,13 +89,24 @@ public class QuickBuyPlugin extends JavaPlugin implements CommandExecutor, Liste
         return econ != null;
     }
 
-    private void setupPrices() {
+    private void setupFiles() {
+        getDataFolder().mkdirs();
+
+        playersFile = new File(getDataFolder(), "players.yml");
+        if (!playersFile.exists()) {
+            try {
+                playersFile.createNewFile();
+            } catch (IOException e) {
+                e.printStackTrace();
+            }
+        }
+        playersConfig = YamlConfiguration.loadConfiguration(playersFile);
+
         itemPrices.clear();
-        shopItems.clear();
+        catalogItems.clear();
 
         pricesFile = new File(getDataFolder(), "prices.yml");
         if (!pricesFile.exists()) {
-            getDataFolder().mkdirs();
             try {
                 pricesFile.createNewFile();
             } catch (IOException e) {
@@ -111,7 +130,7 @@ public class QuickBuyPlugin extends JavaPlugin implements CommandExecutor, Liste
 
             if (price > 0) {
                 itemPrices.put(mat, price);
-                shopItems.add(mat);
+                catalogItems.add(mat);
             }
         }
 
@@ -126,6 +145,38 @@ public class QuickBuyPlugin extends JavaPlugin implements CommandExecutor, Liste
         } catch (IOException e) {
             e.printStackTrace();
         }
+    }
+
+    private void savePlayers() {
+        try {
+            playersConfig.save(playersFile);
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+    }
+
+    private Material getPlayerSlotItem(UUID uuid, int slot) {
+        String matName = playersConfig.getString(uuid + ".slots." + slot);
+        if (matName == null || matName.isEmpty()) return null;
+        Material mat = Material.matchMaterial(matName);
+        if (mat == null || !itemPrices.containsKey(mat)) return null;
+        return mat;
+    }
+
+    private void setPlayerSlotItem(UUID uuid, int slot, Material mat) {
+        if (mat == null) {
+            playersConfig.set(uuid + ".slots." + slot, null);
+        } else {
+            playersConfig.set(uuid + ".slots." + slot, mat.name());
+        }
+        savePlayers();
+    }
+
+    private int findFirstFreeSlot(UUID uuid) {
+        for (int i = 0; i < 45; i++) {
+            if (getPlayerSlotItem(uuid, i) == null) return i;
+        }
+        return -1;
     }
 
     private boolean isBanned(Material mat) {
@@ -199,42 +250,36 @@ public class QuickBuyPlugin extends JavaPlugin implements CommandExecutor, Liste
         if (n.equals("IRON_BLOCK")) return 22500;
         if (n.equals("LAPIS_LAZULI") || n.equals("REDSTONE") || n.equals("QUARTZ")) return 900;
         if (n.equals("COAL") || n.equals("COPPER_INGOT")) return 700;
-
-        if (n.startsWith("IRON_")) return 9000;
-        if (n.startsWith("GOLDEN_") || n.startsWith("CHAINMAIL_")) return 5500;
-        if (n.startsWith("LEATHER_") || n.startsWith("STONE_") || n.startsWith("WOODEN_")) return 1800;
-        if (n.equals("BOW") || n.equals("CROSSBOW") || n.equals("SHIELD")) return 10000;
-
-        if (n.contains("PISTON") || n.equals("OBSERVER") || n.equals("HOPPER") || n.equals("DISPENSER") || n.equals("DROPPER")) return 4000;
-        if (n.equals("TNT")) return 7500;
-        if (n.equals("SLIME_BLOCK") || n.equals("HONEY_BLOCK")) return 9000;
-
-        if (mat.isBlock()) return 450;
-        return 800;
-    }
-
-    @Override
-    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
-            if (!sender.hasPermission("dobishop.admin")) {
-                sender.sendMessage(ChatColor.RED + "You don't have permission!");
-                return true;
-            }
-            setupPrices();
-            sender.sendMessage(ChatColor.GREEN + "Dobi Quick Buy reloaded (" + shopItems.size() + " items)!");
-            return true;
-        }
-
-        if (!(sender instanceof Player player)) {
-            sender.sendMessage("Only players can use this command.");
-            return true;
-        }
-
-        if (args.length == 2 && args[0].equalsIgnoreCase("setprice")) {
-            if (!player.hasPermission("dobishop.admin")) {
-                player.sendMessage(ChatColor.RED + "You don't have permission!");
-                return true;
-              }
+if (n.startsWith("IRON_")) return 9000;
+if (n.startsWith("GOLDEN_") || n.startsWith("CHAINMAIL_")) return 5500;
+if (n.startsWith("LEATHER_") || n.startsWith("STONE_") || n.startsWith("WOODEN_")) return 1800;
+if (n.equals("BOW") || n.equals("CROSSBOW") || n.equals("SHIELD")) return 10000;
+if (n.contains("PISTON") || n.equals("OBSERVER") || n.equals("HOPPER") || n.equals("DISPENSER") || n.equals("DROPPER")) return 4000;
+if (n.equals("TNT")) return 7500;
+if (n.equals("SLIME_BLOCK") || n.equals("HONEY_BLOCK")) return 9000;
+if (mat.isBlock()) return 450;
+return 800;
+}
+@Override
+public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
+if (!sender.hasPermission("dobishop.admin")) {
+sender.sendMessage(ChatColor.RED + "You don't have permission!");
+return true;
+}
+setupFiles();
+sender.sendMessage(ChatColor.GREEN + "Dobi Quick Buy reloaded!");
+return true;
+}
+if (!(sender instanceof Player player)) {
+sender.sendMessage("Only players can use this command.");
+return true;
+}
+if (args.length == 2 && args[0].equalsIgnoreCase("setprice")) {
+if (!player.hasPermission("dobishop.admin")) {
+player.sendMessage(ChatColor.RED + "You don't have permission!");
+return true;
+}
 ItemStack hand = player.getInventory().getItemInMainHand();
 if (hand.getType() == Material.AIR) {
 player.sendMessage(ChatColor.RED + "Hold an item in your main hand first!");
@@ -248,51 +293,53 @@ return true;
 }
 pricesConfig.set("prices." + hand.getType().name(), newPrice);
 savePrices();
-setupPrices();
-if (newPrice == 0) {
-player.sendMessage(ChatColor.YELLOW + "Removed " + hand.getType().name() + " from Dobi Quick Buy.");
-} else {
+setupFiles();
 player.sendMessage(ChatColor.GREEN + "Set price of " + hand.getType().name() + " to $" + moneyFormat.format(newPrice));
-}
 } catch (NumberFormatException e) {
 player.sendMessage(ChatColor.RED + "Invalid number.");
 }
 return true;
 }
 ShopSession session = sessions.computeIfAbsent(player.getUniqueId(), k -> new ShopSession());
-session.awaitingChatAmount = null;
-session.enchantingItem = null;
-openQuickBuy(player, session.page);
+session.chatMode = ChatMode.NONE;
+session.pendingMaterial = null;
+openPersonalQuickBuy(player);
 return true;
 }
-    public void openQuickBuy(Player player, int page) {
+
+#### Část 2 (vlož hned na konec Části 1):
+```java
+    public void openPersonalQuickBuy(Player player) {
         ShopSession session = sessions.computeIfAbsent(player.getUniqueId(), k -> new ShopSession());
-        session.enchantingItem = null;
+        session.targetSlot = -1;
 
-        int itemsPerPage = 45;
-        int maxPages = Math.max(1, (int) Math.ceil((double) shopItems.size() / itemsPerPage));
-        page = Math.max(0, Math.min(maxPages - 1, page));
-        session.page = page;
-
-        String titlePrefix = session.deleteMode ? "&c&lDELETE MODE &8» " : "&6&lDOBI QUICK BUY &8» ";
         String title = ChatColor.translateAlternateColorCodes('&',
-                titlePrefix + "&fPage " + (page + 1) + "/" + maxPages);
+                session.deleteMode ? "&c&lDELETE MODE &8» &fMy Quick Buy" : "&6&lDOBI QUICK BUY &8» &fMy Page");
         Inventory inv = Bukkit.createInventory(null, 54, title);
 
-        int start = page * itemsPerPage;
-        int end = Math.min(start + itemsPerPage, shopItems.size());
+        for (int slot = 0; slot < 45; slot++) {
+            Material mat = getPlayerSlotItem(player.getUniqueId(), slot);
 
-        for (int i = start; i < end; i++) {
-            Material mat = shopItems.get(i);
+            if (mat == null) {
+                if (!session.deleteMode) {
+                    inv.setItem(slot, createGuiItem(
+                            Material.LIGHT_GRAY_STAINED_GLASS_PANE,
+                            "&7+ Empty Quick Buy Slot",
+                            "&8Click to pick an item for this slot"
+                    ));
+                }
+                continue;
+            }
+
             double price = itemPrices.getOrDefault(mat, 1000.0);
 
             if (session.deleteMode) {
-                inv.setItem(i - start, createGuiItem(
+                inv.setItem(slot, createGuiItem(
                         mat,
-                        "&c&l[DELETE] &f" + formatMaterialName(mat),
-                        "&7Current Price: &a$" + moneyFormat.format(price),
+                        "&c&l[REMOVE] &f" + formatMaterialName(mat),
+                        "&7Price: &a$" + moneyFormat.format(price),
                         "",
-                        "&c&lCLICK TO REMOVE FROM SHOP"
+                        "&c&lCLICK TO REMOVE FROM YOUR PAGE"
                 ));
                 continue;
             }
@@ -302,7 +349,7 @@ return true;
 
             if (!stackable) {
                 if (enchantable) {
-                    inv.setItem(i - start, createGuiItem(
+                    inv.setItem(slot, createGuiItem(
                             mat,
                             "&f" + formatMaterialName(mat),
                             "&7Price (1x): &a$" + moneyFormat.format(price),
@@ -312,7 +359,7 @@ return true;
                             "&bRight-Click &8» &7Enchant & Buy 1x"
                     ));
                 } else {
-                    inv.setItem(i - start, createGuiItem(
+                    inv.setItem(slot, createGuiItem(
                             mat,
                             "&f" + formatMaterialName(mat),
                             "&7Price (1x): &a$" + moneyFormat.format(price),
@@ -322,7 +369,7 @@ return true;
                     ));
                 }
             } else {
-                inv.setItem(i - start, createGuiItem(
+                inv.setItem(slot, createGuiItem(
                         mat,
                         "&f" + formatMaterialName(mat),
                         "&7Price per 1x: &a$" + moneyFormat.format(price),
@@ -340,36 +387,98 @@ return true;
         );
         for (int i = 45; i < 54; i++) inv.setItem(i, filler);
 
-        if (page > 0) {
-            inv.setItem(45, createGuiItem(Material.ARROW, "&e« Previous Page"));
-        }
-
-        inv.setItem(47, createGuiItem(
+        // Slot 46: Balance
+        inv.setItem(46, createGuiItem(
                 Material.EMERALD,
                 "&a&lYour Balance",
                 "&7Money: &a$" + moneyFormat.format(econ.getBalance(player))
         ));
 
-        if (player.hasPermission("dobishop.admin")) {
-            if (session.deleteMode) {
-                inv.setItem(49, createGuiItem(
-                        Material.TNT,
-                        "&c&lDELETE MODE: ON",
-                        "&7Click any item above to permanently",
-                        "&7remove it from Dobi Quick Buy.",
-                        "",
-                        "&eClick here to turn OFF"
-                ));
-            } else {
-                inv.setItem(49, createGuiItem(
-                        Material.BARRIER,
-                        "&c&lDelete Mode: OFF",
-                        "&7Admin tool to remove unwanted items",
-                        "&7directly from the shop.",
-                        "",
-                        "&eClick here to turn ON"
-                ));
+        // Slot 49: Search Sign
+        inv.setItem(49, createGuiItem(
+                Material.OAK_SIGN,
+                "&b&lSearch Item",
+                "&7Click to search any item by name",
+                "&7and add it to your Quick Buy."
+        ));
+
+        // Slot 52: Delete Mode Toggle (only affects player's own page)
+        if (session.deleteMode) {
+            inv.setItem(52, createGuiItem(
+                    Material.TNT,
+                    "&c&lDELETE MODE: ON",
+                    "&7Click any item on your page",
+                    "&7to remove it from your Quick Buy.",
+                    "",
+                    "&eClick here to turn OFF"
+            ));
+        } else {
+            inv.setItem(52, createGuiItem(
+                    Material.BARRIER,
+                    "&c&lDelete Mode: OFF",
+                    "&7Remove items from your personal",
+                    "&7Quick Buy page.",
+                    "",
+                    "&eClick here to turn ON"
+            ));
+        }
+
+        player.openInventory(inv);
+    }
+
+    public void openCatalogPicker(Player player, int page) {
+        ShopSession session = sessions.computeIfAbsent(player.getUniqueId(), k -> new ShopSession());
+
+        List<Material> filtered = new ArrayList<>();
+        String q = session.searchQuery.toLowerCase().trim();
+        for (Material mat : catalogItems) {
+            if (q.isEmpty() || mat.name().toLowerCase().contains(q) || formatMaterialName(mat).toLowerCase().contains(q)) {
+                filtered.add(mat);
             }
+        }
+
+        int itemsPerPage = 45;
+        int maxPages = Math.max(1, (int) Math.ceil((double) filtered.size() / itemsPerPage));
+        page = Math.max(0, Math.min(maxPages - 1, page));
+        session.catalogPage = page;
+
+        String title = ChatColor.translateAlternateColorCodes('&',
+                "&6&lSELECT ITEM &8» &fPage " + (page + 1) + "/" + maxPages);
+        Inventory inv = Bukkit.createInventory(null, 54, title);
+
+        int start = page * itemsPerPage;
+        int end = Math.min(start + itemsPerPage, filtered.size());
+
+        for (int i = start; i < end; i++) {
+            Material mat = filtered.get(i);
+            double price = itemPrices.getOrDefault(mat, 1000.0);
+            inv.setItem(i - start, createGuiItem(
+                    mat,
+                    "&f" + formatMaterialName(mat),
+                    "&7Price (1x): &a$" + moneyFormat.format(price),
+                    "",
+                    "&aClick to add to your Quick Buy"
+            ));
+        }
+
+        ItemStack gray = createGuiItem(Material.GRAY_STAINED_GLASS_PANE, " ");
+        for (int i = 45; i < 54; i++) inv.setItem(i, gray);
+
+        if (page > 0) {
+            inv.setItem(45, createGuiItem(Material.ARROW, "&e« Previous Page"));
+        }
+
+        inv.setItem(48, createGuiItem(Material.BARRIER, "&c« Back to My Page"));
+
+        inv.setItem(50, createGuiItem(
+                Material.OAK_SIGN,
+                "&b&lSearch Item",
+                session.searchQuery.isEmpty() ? "&7Current filter: &fNone" : "&7Current filter: &e" + session.searchQuery,
+                "&aClick to type search word"
+        ));
+
+        if (!session.searchQuery.isEmpty()) {
+            inv.setItem(51, createGuiItem(Material.PAPER, "&eClear Search Filter"));
         }
 
         if (page < maxPages - 1) {
@@ -382,7 +491,7 @@ return true;
     public void openEnchantMenu(Player player, Material mat, boolean reset) {
         ShopSession session = sessions.computeIfAbsent(player.getUniqueId(), k -> new ShopSession());
         if (reset) {
-            session.enchantingItem = mat;
+            session.pendingMaterial = mat;
             session.selectedEnchants.clear();
         }
 
@@ -426,7 +535,7 @@ return true;
             inv.setItem(enchSlots.get(idx++), book);
         }
 
-        inv.setItem(36, createGuiItem(Material.ARROW, "&c« Back to Shop"));
+        inv.setItem(36, createGuiItem(Material.ARROW, "&c« Back to My Page"));
         inv.setItem(40, createGuiItem(
                 Material.LIME_STAINED_GLASS_PANE,
                 "&a&lBUY 1x FOR $" + moneyFormat.format(totalPrice),
@@ -435,10 +544,11 @@ return true;
 
         player.openInventory(inv);
     }
-     @EventHandler
+  @EventHandler
     public void onInventoryClick(InventoryClickEvent event) {
         String title = ChatColor.stripColor(event.getView().getTitle());
-        if (!title.startsWith("DOBI QUICK BUY » ") && !title.startsWith("DELETE MODE » ") && !title.startsWith("ENCHANT » ")) {
+        if (!title.startsWith("DOBI QUICK BUY » ") && !title.startsWith("DELETE MODE » ")
+                && !title.startsWith("SELECT ITEM » ") && !title.startsWith("ENCHANT » ")) {
             return;
         }
 
@@ -451,11 +561,12 @@ return true;
         int slot = event.getRawSlot();
         if (slot >= event.getView().getTopInventory().getSize()) return;
 
-        if (title.startsWith("ENCHANT » ") && session.enchantingItem != null) {
-            Material mat = session.enchantingItem;
+        // 1. Enchant Menu
+        if (title.startsWith("ENCHANT » ") && session.pendingMaterial != null) {
+            Material mat = session.pendingMaterial;
             if (slot == 36) {
                 player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 1f, 1f);
-                openQuickBuy(player, session.page);
+                openPersonalQuickBuy(player);
                 return;
             }
             if (slot == 40) {
@@ -482,55 +593,113 @@ return true;
             return;
         }
 
-        if (slot == 45 && clicked.getType() == Material.ARROW) {
-            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 1f, 1f);
-            openQuickBuy(player, session.page - 1);
+        // 2. Catalog Picker Menu
+        if (title.startsWith("SELECT ITEM » ")) {
+            if (slot == 45 && clicked.getType() == Material.ARROW) {
+                player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 1f, 1f);
+                openCatalogPicker(player, session.catalogPage - 1);
+                return;
+            }
+            if (slot == 53 && clicked.getType() == Material.ARROW) {
+                player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 1f, 1f);
+                openCatalogPicker(player, session.catalogPage + 1);
+                return;
+            }
+            if (slot == 48) {
+                player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 1f, 1f);
+                openPersonalQuickBuy(player);
+                return;
+            }
+            if (slot == 50) {
+                startSearchPrompt(player, session);
+                return;
+            }
+            if (slot == 51 && clicked.getType() == Material.PAPER) {
+                session.searchQuery = "";
+                player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 1f, 1f);
+                openCatalogPicker(player, 0);
+                return;
+            }
+            if (slot >= 0 && slot < 45) {
+                Material mat = clicked.getType();
+                if (!itemPrices.containsKey(mat)) return;
+
+                int destSlot = (session.targetSlot >= 0 && session.targetSlot < 45)
+                        ? session.targetSlot
+                        : findFirstFreeSlot(player.getUniqueId());
+
+                if (destSlot == -1) {
+                    player.sendMessage(ChatColor.RED + "Your Quick Buy page is full! Use Delete Mode to remove an item first.");
+                    player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1f, 1f);
+                    openPersonalQuickBuy(player);
+                    return;
+                }
+
+                setPlayerSlotItem(player.getUniqueId(), destSlot, mat);
+                player.sendMessage(ChatColor.GOLD + "DOBI QUICK BUY » " + ChatColor.GREEN + "Added " + formatMaterialName(mat) + " to your Quick Buy!");
+                player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 1f, 1.3f);
+                openPersonalQuickBuy(player);
+            }
             return;
         }
-        if (slot == 53 && clicked.getType() == Material.ARROW) {
-            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 1f, 1f);
-            openQuickBuy(player, session.page + 1);
+
+        // 3. Personal Quick Buy Page
+        if (slot == 49) {
+            session.targetSlot = findFirstFreeSlot(player.getUniqueId());
+            startSearchPrompt(player, session);
             return;
         }
-        if (slot == 49 && player.hasPermission("dobishop.admin")) {
+        if (slot == 52) {
             session.deleteMode = !session.deleteMode;
             player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 1f, session.deleteMode ? 0.7f : 1.3f);
-            openQuickBuy(player, session.page);
+            openPersonalQuickBuy(player);
             return;
         }
 
         if (slot >= 0 && slot < 45) {
-            Material mat = clicked.getType();
-            if (!itemPrices.containsKey(mat)) return;
+            Material existing = getPlayerSlotItem(player.getUniqueId(), slot);
 
-            if (session.deleteMode && player.hasPermission("dobishop.admin")) {
-                pricesConfig.set("prices." + mat.name(), 0);
-                savePrices();
-                setupPrices();
-                player.sendMessage(ChatColor.RED + "Removed " + formatMaterialName(mat) + " from Dobi Quick Buy!");
-                player.playSound(player.getLocation(), Sound.ENTITY_ITEM_BREAK, 1f, 1f);
-                openQuickBuy(player, session.page);
-                return;
-            }
-
-            if (mat.getMaxStackSize() == 1) {
-                if (event.getClick() == ClickType.RIGHT && !getAvailableEnchants(mat).isEmpty()) {
+            // Empty slot clicked -> Open catalog to pick item for this slot
+            if (existing == null) {
+                if (!session.deleteMode) {
+                    session.targetSlot = slot;
+                    session.searchQuery = "";
                     player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 1f, 1f);
-                    openEnchantMenu(player, mat, true);
-                } else {
-                    purchaseItem(player, mat, 1, Collections.emptyMap());
+                    openCatalogPicker(player, 0);
                 }
                 return;
             }
 
+            // Delete mode active -> Remove ONLY from this player's personal page
+            if (session.deleteMode) {
+                setPlayerSlotItem(player.getUniqueId(), slot, null);
+                player.sendMessage(ChatColor.RED + "Removed " + formatMaterialName(existing) + " from your Quick Buy page!");
+                player.playSound(player.getLocation(), Sound.ENTITY_ITEM_BREAK, 1f, 1f);
+                openPersonalQuickBuy(player);
+                return;
+            }
+
+            // Unstackable item -> Max 1x (or Right-Click to Enchant)
+            if (existing.getMaxStackSize() == 1) {
+                if (event.getClick() == ClickType.RIGHT && !getAvailableEnchants(existing).isEmpty()) {
+                    player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 1f, 1f);
+                    openEnchantMenu(player, existing, true);
+                } else {
+                    purchaseItem(player, existing, 1, Collections.emptyMap());
+                }
+                return;
+            }
+
+            // Stackable item -> Shift-Click for 64x, normal Click asks amount in chat
             if (event.isShiftClick()) {
-                purchaseItem(player, mat, 64, Collections.emptyMap());
+                purchaseItem(player, existing, 64, Collections.emptyMap());
             } else {
-                session.awaitingChatAmount = mat;
+                session.chatMode = ChatMode.BUY_AMOUNT;
+                session.pendingMaterial = existing;
                 player.closeInventory();
-                double unitPrice = itemPrices.getOrDefault(mat, 1000.0);
+                double unitPrice = itemPrices.getOrDefault(existing, 1000.0);
                 player.sendMessage("");
-                player.sendMessage(ChatColor.GOLD + "DOBI QUICK BUY » " + ChatColor.WHITE + "Selected: " + ChatColor.AQUA + formatMaterialName(mat)
+                player.sendMessage(ChatColor.GOLD + "DOBI QUICK BUY » " + ChatColor.WHITE + "Selected: " + ChatColor.AQUA + formatMaterialName(existing)
                         + ChatColor.GRAY + " ($" + moneyFormat.format(unitPrice) + " each)");
                 player.sendMessage(ChatColor.YELLOW + "Type the amount you want to buy in chat (1 - 2304), or type 'cancel':");
                 player.sendMessage("");
@@ -539,114 +708,130 @@ return true;
         }
     }
 
+    private void startSearchPrompt(Player player, ShopSession session) {
+        session.chatMode = ChatMode.SEARCH_QUERY;
+        player.closeInventory();
+        player.sendMessage("");
+        player.sendMessage(ChatColor.GOLD + "DOBI QUICK BUY » " + ChatColor.AQUA + "Type the item name to search in chat (e.g., 'diamond', 'wood', 'crystal'), or 'cancel':");
+        player.sendMessage("");
+        player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 1f, 1.2f);
+    }
+
     @EventHandler
     public void onPlayerChat(AsyncPlayerChatEvent event) {
         Player player = event.getPlayer();
         ShopSession session = sessions.get(player.getUniqueId());
-        if (session == null || session.awaitingChatAmount == null) return;
+        if (session == null || session.chatMode == ChatMode.NONE) return;
 
         event.setCancelled(true);
-        Material mat = session.awaitingChatAmount;
-        session.awaitingChatAmount = null;
+        ChatMode mode = session.chatMode;
+        session.chatMode = ChatMode.NONE;
         String msg = event.getMessage().trim();
 
-        if (msg.equalsIgnoreCase("cancel") || msg.equalsIgnoreCase("exit")) {
-            player.sendMessage(ChatColor.RED + "Purchase cancelled.");
-            Bukkit.getScheduler().runTask(this, () -> openQuickBuy(player, session.page));
-            return;
-        }
-
-        int amount;
-        try {
-            amount = Integer.parseInt(msg);
-        } catch (NumberFormatException e) {
-            player.sendMessage(ChatColor.RED + "Invalid number! Purchase cancelled.");
-            return;
-        }
-
-        if (amount < 1 || amount > 2304) {
-            player.sendMessage(ChatColor.RED + "Amount must be between 1 and 2304!");
-            return;
-        }
-
-        int finalAmount = amount;
-        Bukkit.getScheduler().runTask(this, () -> {
-            purchaseItem(player, mat, finalAmount, Collections.emptyMap());
-            openQuickBuy(player, session.page);
-        });
-    }
-
-    private void purchaseItem(Player player, Material mat, int amount, Map<Enchantment, Integer> enchants) {
-        if (mat.getMaxStackSize() == 1 && amount > 1) {
-            amount = 1;
-        }
-
-        double basePrice = itemPrices.getOrDefault(mat, 1000.0);
-        double enchantCost = calculateEnchantCost(enchants);
-        double totalCost = (basePrice + enchantCost) * amount;
-
-        if (!econ.has(player, totalCost)) {
-            player.sendMessage(ChatColor.RED + "You don't have enough money! Need $" + moneyFormat.format(totalCost));
-            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1f, 1f);
-            return;
-        }
-
-        econ.withdrawPlayer(player, totalCost);
-
-        int remaining = amount;
-        int maxStack = mat.getMaxStackSize();
-        while (remaining > 0) {
-            int give = Math.min(remaining, maxStack);
-            ItemStack stack = new ItemStack(mat, give);
-            if (!enchants.isEmpty()) {
-                ItemMeta meta = stack.getItemMeta();
-                for (var entry : enchants.entrySet()) {
-                    meta.addEnchant(entry.getKey(), entry.getValue(), true);
-                }
-                stack.setItemMeta(meta);
+        if (mode == ChatMode.SEARCH_QUERY) {
+            if (msg.equalsIgnoreCase("cancel") || msg.equalsIgnoreCase("exit")) {
+                player.sendMessage(ChatColor.RED + "Search cancelled.");
+                Bukkit.getScheduler().runTask(this, () -> openPersonalQuickBuy(player));
+                return;
             }
-            var overflow = player.getInventory().addItem(stack);
-            overflow.values().forEach(drop -> player.getWorld().dropItemNaturally(player.getLocation(), drop));
-            remaining -= give;
+            session.searchQuery = msg;
+            Bukkit.getScheduler().runTask(this, () -> openCatalogPicker(player, 0));
+            return;
         }
 
-        player.sendMessage(ChatColor.GOLD + "DOBI QUICK BUY » " + ChatColor.GREEN + "Bought "
-                + amount + "x " + formatMaterialName(mat) + " for $" + moneyFormat.format(totalCost) + "!");
-        player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 1f, 1.2f);
-    }
+        if (mode == ChatMode.BUY_AMOUNT && session.pendingMaterial != null) {
+            Material mat = session.pendingMaterial;
+            session.pendingMaterial = null;
 
-    private List<Enchantment> getAvailableEnchants(Material mat) {
-        String n = mat.name();
-        if (n.endsWith("_HELMET")) {
-            return Arrays.asList(Enchantment.PROTECTION_ENVIRONMENTAL, Enchantment.DURABILITY, Enchantment.OXYGEN, Enchantment.WATER_WORKER, Enchantment.MENDING);
-        }
-        if (n.endsWith("_CHESTPLATE") || n.endsWith("_LEGGINGS")) {
-            return Arrays.asList(Enchantment.PROTECTION_ENVIRONMENTAL, Enchantment.DURABILITY, Enchantment.THORNS, Enchantment.MENDING);
-        }
-        if (n.endsWith("_BOOTS")) {
-            return Arrays.asList(Enchantment.PROTECTION_ENVIRONMENTAL, Enchantment.PROTECTION_FALL, Enchantment.DEPTH_STRIDER, Enchantment.DURABILITY, Enchantment.MENDING);
-        }
-        if (n.endsWith("_SWORD")) {
-            return Arrays.asList(Enchantment.DAMAGE_ALL, Enchantment.DURABILITY, Enchantment.FIRE_ASPECT, Enchantment.LOOT_BONUS_MOBS, Enchantment.SWEEPING_EDGE, Enchantment.MENDING);
-        }
-        if (n.endsWith("_AXE")) {
-            return Arrays.asList(Enchantment.DAMAGE_ALL, Enchantment.DIG_SPEED, Enchantment.DURABILITY, Enchantment.SILK_TOUCH, Enchantment.MENDING);
-        }
-        if (n.endsWith("_PICKAXE") || n.endsWith("_SHOVEL")) {
-            return Arrays.asList(Enchantment.DIG_SPEED, Enchantment.DURABILITY, Enchantment.LOOT_BONUS_BLOCKS, Enchantment.SILK_TOUCH, Enchantment.MENDING);
-        }
-        if (n.equals("BOW")) {
-            return Arrays.asList(Enchantment.ARROW_DAMAGE, Enchantment.ARROW_KNOCKBACK, Enchantment.ARROW_FIRE, Enchantment.ARROW_INFINITE, Enchantment.DURABILITY);
-        }
-        if (n.equals("ELYTRA")) {
-            return Arrays.asList(Enchantment.DURABILITY, Enchantment.MENDING);
-        }
-        return Collections.emptyList();
-    }
+            if (msg.equalsIgnoreCase("cancel") || msg.equalsIgnoreCase("exit")) {
+                player.sendMessage(ChatColor.RED + "Purchase cancelled.");
+                Bukkit.getScheduler().runTask(this, () -> openPersonalQuickBuy(player));
+                return;
+            }
 
-    private double getEnchantPricePerLevel(Enchantment ench) {
-        if (ench.equals(Enchantment.MENDING)) return 300000;
-      if (ench.equals(Enchantment.PROTECTION_ENVIRONMENTAL)) return 65000;
+            int amount;
+            try {
+                amount = Integer.parseInt(msg);
+            } catch (NumberFormatException e) {
+                player.sendMessage(ChatColor.RED + "Invalid number! Purchase cancelled.");
+                return;
+            }
+
+            if (amount < 1 || amount > 2304) {
+                player.sendMessage(ChatColor.RED + "Amount must be between 1 and 2304!");
+                return;
+}
+int finalAmount = amount;
+Bukkit.getScheduler().runTask(this, () -> {
+purchaseItem(player, mat, finalAmount, Collections.emptyMap());
+openPersonalQuickBuy(player);
+});
+}
+}
+private void purchaseItem(Player player, Material mat, int amount, Map<Enchantment, Integer> enchants) {
+if (mat.getMaxStackSize() == 1 && amount > 1) {
+amount = 1;
+}
+double basePrice = itemPrices.getOrDefault(mat, 1000.0);
+double enchantCost = calculateEnchantCost(enchants);
+double totalCost = (basePrice + enchantCost) * amount;
+if (!econ.has(player, totalCost)) {
+player.sendMessage(ChatColor.RED + "You don't have enough money! Need $" + moneyFormat.format(totalCost));
+player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1f, 1f);
+return;
+}
+econ.withdrawPlayer(player, totalCost);
+int remaining = amount;
+int maxStack = mat.getMaxStackSize();
+while (remaining > 0) {
+int give = Math.min(remaining, maxStack);
+ItemStack stack = new ItemStack(mat, give);
+if (!enchants.isEmpty()) {
+ItemMeta meta = stack.getItemMeta();
+for (var entry : enchants.entrySet()) {
+meta.addEnchant(entry.getKey(), entry.getValue(), true);
+}
+stack.setItemMeta(meta);
+}
+var overflow = player.getInventory().addItem(stack);
+overflow.values().forEach(drop -> player.getWorld().dropItemNaturally(player.getLocation(), drop));
+remaining -= give;
+}
+player.sendMessage(ChatColor.GOLD + "DOBI QUICK BUY » " + ChatColor.GREEN + "Bought "
++ amount + "x " + formatMaterialName(mat) + " for $" + moneyFormat.format(totalCost) + "!");
+player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 1f, 1.2f);
+}
+private List getAvailableEnchants(Material mat) {
+String n = mat.name();
+if (n.endsWith("_HELMET")) {
+return Arrays.asList(Enchantment.PROTECTION_ENVIRONMENTAL, Enchantment.DURABILITY, Enchantment.OXYGEN, Enchantment.WATER_WORKER, Enchantment.MENDING);
+}
+if (n.endsWith("_CHESTPLATE") || n.endsWith("_LEGGINGS")) {
+return Arrays.asList(Enchantment.PROTECTION_ENVIRONMENTAL, Enchantment.DURABILITY, Enchantment.THORNS, Enchantment.MENDING);
+}
+if (n.endsWith("_BOOTS")) {
+return Arrays.asList(Enchantment.PROTECTION_ENVIRONMENTAL, Enchantment.PROTECTION_FALL, Enchantment.DEPTH_STRIDER, Enchantment.DURABILITY, Enchantment.MENDING);
+}
+if (n.endsWith("_SWORD")) {
+return Arrays.asList(Enchantment.DAMAGE_ALL, Enchantment.DURABILITY, Enchantment.FIRE_ASPECT, Enchantment.LOOT_BONUS_MOBS, Enchantment.SWEEPING_EDGE, Enchantment.MENDING);
+}
+if (n.endsWith("_AXE")) {
+return Arrays.asList(Enchantment.DAMAGE_ALL, Enchantment.DIG_SPEED, Enchantment.DURABILITY, Enchantment.SILK_TOUCH, Enchantment.MENDING);
+}
+if (n.endsWith("_PICKAXE") || n.endsWith("_SHOVEL")) {
+return Arrays.asList(Enchantment.DIG_SPEED, Enchantment.DURABILITY, Enchantment.LOOT_BONUS_BLOCKS, Enchantment.SILK_TOUCH, Enchantment.MENDING);
+}
+if (n.equals("BOW")) {
+return Arrays.asList(Enchantment.ARROW_DAMAGE, Enchantment.ARROW_KNOCKBACK, Enchantment.ARROW_FIRE, Enchantment.ARROW_INFINITE, Enchantment.DURABILITY);
+}
+if (n.equals("ELYTRA")) {
+return Arrays.asList(Enchantment.DURABILITY, Enchantment.MENDING);
+}
+return Collections.emptyList();
+}
+private double getEnchantPricePerLevel(Enchantment ench) {
+if (ench.equals(Enchantment.MENDING)) return 300000;
+if (ench.equals(Enchantment.PROTECTION_ENVIRONMENTAL)) return 65000;
 if (ench.equals(Enchantment.DAMAGE_ALL)) return 75000;
 if (ench.equals(Enchantment.DIG_SPEED)) return 50000;
 if (ench.equals(Enchantment.LOOT_BONUS_BLOCKS) || ench.equals(Enchantment.LOOT_BONUS_MOBS)) return 85000;
