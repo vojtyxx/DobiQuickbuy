@@ -306,9 +306,6 @@ session.pendingMaterial = null;
 openPersonalQuickBuy(player);
 return true;
 }
-
-#### Část 2 (vlož hned na konec Části 1):
-```java
     public void openPersonalQuickBuy(Player player) {
         ShopSession session = sessions.computeIfAbsent(player.getUniqueId(), k -> new ShopSession());
         session.targetSlot = -1;
