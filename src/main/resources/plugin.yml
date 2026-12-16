@@ -1,0 +1,9 @@
+name: DobiQuickBuy
+version: 1.0.0
+main: cz.dobismp.quickbuy.QuickBuyPlugin
+api-version: 1.20
+depend: [Vault]
+commands:
+  shop:
+    description: Opens Dobi Quick Buy shop
+    aliases: [quickbuy, qb, buy, store]
