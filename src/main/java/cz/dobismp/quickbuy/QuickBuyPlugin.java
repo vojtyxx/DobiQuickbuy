@@ -798,7 +798,7 @@ player.sendMessage(ChatColor.GOLD + "DOBI QUICK BUY » " + ChatColor.GREEN + "Bo
 + amount + "x " + formatMaterialName(mat) + " for $" + moneyFormat.format(totalCost) + "!");
 player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 1f, 1.2f);
 }
-private List getAvailableEnchants(Material mat) {
+private List<Enchantment> getAvailableEnchants(Material mat) {
 String n = mat.name();
 if (n.endsWith("_HELMET")) {
 return Arrays.asList(Enchantment.PROTECTION_ENVIRONMENTAL, Enchantment.DURABILITY, Enchantment.OXYGEN, Enchantment.WATER_WORKER, Enchantment.MENDING);
