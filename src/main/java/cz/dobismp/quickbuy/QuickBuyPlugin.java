@@ -265,7 +265,7 @@ session.enchantingItem = null;
 openQuickBuy(player, session.page);
 return true;
 }
-  ```java
+ java
     public void openQuickBuy(Player player, int page) {
         ShopSession session = sessions.computeIfAbsent(player.getUniqueId(), k -> new ShopSession());
         session.enchantingItem = null;
