@@ -242,7 +242,6 @@ if (getPlayerSlotEntry(uuid, i) == null) return i;
 }
 return -1;
 }
-    java
     private boolean isBanned(Material mat) {
         String name = mat.name();
         if (BANNED_EXACT.contains(name)) return true;
